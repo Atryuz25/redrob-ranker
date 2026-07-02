@@ -21,25 +21,51 @@ WEIGHTS = {
 # sums to 0.98 — fine, leaves small headroom; normalize isn't required since it's relative ranking
 
 
-def build_candidate_text(cand: dict) -> str:
-    parts = [cand.get("profile", {}).get("summary", "")]
-    for r in cand.get("career_history", []):
-        parts.append(r.get("description", ""))
-    parts.extend(s.get("name", "") for s in cand.get("skills", []))
-    return " ".join(parts)
-
-
 def compute_semantic_scores(records: list[dict]) -> np.ndarray:
-    corpus = [build_candidate_text(c) for c in records]
-    vectorizer = TfidfVectorizer(max_features=20000, stop_words="english", ngram_range=(1, 2))
-    tfidf_matrix = vectorizer.fit_transform(corpus + [JD_QUERY_TEXT])
-    jd_vec = tfidf_matrix[-1]
-    cand_matrix = tfidf_matrix[:-1]
-    sims = cosine_similarity(cand_matrix, jd_vec).flatten()
-    # normalize to [0,1]
-    if sims.max() > sims.min():
-        sims = (sims - sims.min()) / (sims.max() - sims.min())
-    return sims
+    cur_titles = []
+    past_titles = []
+    projects = []
+    for c in records:
+        prof = c.get("profile", {})
+        career = c.get("career_history", [])
+        skills = c.get("skills", [])
+        
+        cur_titles.append(prof.get("current_title", ""))
+        
+        if len(career) > 1:
+            past_titles.append(" ".join(r.get("title", "") for r in career[1:]))
+        else:
+            past_titles.append("")
+            
+        desc = " ".join(r.get("description", "") for r in career)
+        summary = prof.get("summary", "")
+        skill_str = " ".join(s.get("name", "") for s in skills)
+        projects.append(f"{summary} {skill_str} {desc}")
+        
+    vec1 = TfidfVectorizer(max_features=5000, stop_words="english", ngram_range=(1, 2), sublinear_tf=True)
+    vec2 = TfidfVectorizer(max_features=5000, stop_words="english", ngram_range=(1, 2), sublinear_tf=True)
+    vec3 = TfidfVectorizer(max_features=15000, stop_words="english", ngram_range=(1, 2), sublinear_tf=True)
+    
+    mat1 = vec1.fit_transform(cur_titles + [JD_QUERY_TEXT])
+    mat2 = vec2.fit_transform(past_titles + [JD_QUERY_TEXT])
+    mat3 = vec3.fit_transform(projects + [JD_QUERY_TEXT])
+    
+    sim1 = cosine_similarity(mat1[:-1], mat1[-1]).flatten()
+    sim2 = cosine_similarity(mat2[:-1], mat2[-1]).flatten()
+    sim3 = cosine_similarity(mat3[:-1], mat3[-1]).flatten()
+    
+    def norm(s):
+        if s.max() > s.min():
+            return (s - s.min()) / (s.max() - s.min())
+        return s
+        
+    sim1 = norm(sim1)
+    sim2 = norm(sim2)
+    sim3 = norm(sim3)
+    
+    # Weighting: Current Title (0.3), Past Titles (0.3), Projects/Skills (0.4)
+    final_sims = 0.3 * sim1 + 0.3 * sim2 + 0.4 * sim3
+    return final_sims
 
 
 def score_all(df: pd.DataFrame) -> pd.DataFrame:
