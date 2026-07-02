@@ -1,0 +1,14 @@
+compute:
+  uses_gpu_for_inference: false
+  has_network_during_ranking: false
+  pre_computation_required: false
+declarations:
+  honeypot_check_done: true
+methodology_summary: |
+  Weighted rule-based scorer (title/role relevance, skill-trust with proficiency+
+  duration+endorsement weighting, company-type via services-firm detection,
+  experience-band fit, behavioral/availability signals, location fit) combined with
+  local TF-IDF cosine similarity against a JD query string. No LLM calls or GPU used
+  during ranking, satisfying the CPU-only/no-network/5-min constraint. Honeypots
+  filtered via internal consistency checks (experience/history mismatch, zero-duration
+  expert skills) before top-100 selection. Runtime: <X seconds for 100K candidates.
