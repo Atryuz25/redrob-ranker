@@ -22,12 +22,12 @@ def main():
 
     # Filter honeypots BEFORE selecting top 100 (hard filter, not just penalty)
     pool = scored[~scored["is_honeypot"]].copy()
-    pool = pool.sort_values("composite_score", ascending=False).reset_index(drop=True)
+    pool["score"] = pool["composite_score"].round(4)
+    pool = pool.sort_values(["score", "candidate_id"], ascending=[False, True]).reset_index(drop=True)
 
     top100 = pool.head(100).copy()
     top100["rank"] = range(1, len(top100) + 1)
     top100["reasoning"] = top100.apply(build_reasoning, axis=1)
-    top100["score"] = top100["composite_score"].round(4)
 
     output = top100[["candidate_id", "rank", "score", "reasoning"]]
     output.to_csv(args.out, index=False)
