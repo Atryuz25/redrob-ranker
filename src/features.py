@@ -145,7 +145,12 @@ def behavioral_score(cand: dict) -> float:
         responsiveness *= 0.5  # extra floor penalty
 
     notice = sig.get("notice_period_days", 90) or 90
-    notice_score = max(0.2, 1.0 - notice / 180.0)
+    if notice <= 30:
+        notice_score = 1.0
+    elif notice <= 60:
+        notice_score = 0.85
+    else:
+        notice_score = 0.50
 
     open_flag = 1.0 if sig.get("open_to_work_flag") else 0.5
     verified = 0.5 * (1 if sig.get("verified_email") else 0) + 0.5 * (1 if sig.get("verified_phone") else 0)
@@ -161,16 +166,13 @@ def behavioral_score(cand: dict) -> float:
 def location_fit(cand: dict) -> float:
     profile = cand.get("profile", {})
     loc = _safe_lower(profile.get("location", ""))
-    country = _safe_lower(profile.get("country", ""))
     willing = cand.get("redrob_signals", {}).get("willing_to_relocate", False)
 
-    if any(p in loc for p in PREFERRED_LOCATIONS):
+    if any(p in loc for p in ["noida", "pune"]):
         return 1.0
-    if any(w in loc for w in WELCOME_LOCATIONS):
-        return 0.8
-    if country == "india":
-        return 0.5 if willing else 0.35
-    return 0.5 if willing else 0.1
+    if any(w in loc for w in ["hyderabad", "mumbai", "delhi ncr", "delhi"]):
+        return 0.95
+    return 0.80 if willing else 0.40
 
 
 def disqualifier_multiplier(cand: dict) -> tuple[float, dict]:
@@ -209,7 +211,35 @@ def disqualifier_multiplier(cand: dict) -> tuple[float, dict]:
     prod_words = ["production", "shipped", "deployed", "live", "in prod"]
     any_prod_evidence = any(any(w in _safe_lower(r.get("description", "")) for w in prod_words) for r in career)
     if not any_prod_evidence and len(career) > 0:
-        mult *= 0.85  # softer penalty, don't over-punish since many good candidates won't use the word "production" verbatim
+        mult *= 0.85  # softer penalty
         flags["no_explicit_production_evidence"] = True
+
+    # The "Title-Chaser" Penalty
+    if len(career) >= 3:
+        recent_roles = career[:4]
+        total_tenure_months = sum(r.get("duration_months", 0) or 0 for r in recent_roles)
+        avg_tenure_years = (total_tenure_months / 12.0) / len(recent_roles)
+        if avg_tenure_years < 1.8:
+            mult *= 0.85
+            flags["title_chaser"] = True
+
+    # The "LangChain Wrapper" Filter
+    pre_llm_keywords = {"tf-idf", "bm25", "scikit-learn", "xgboost", "elasticsearch", "solr", "faiss", "random forest", "svm"}
+    recent_keywords = {"langchain", "openai", "prompt engineering", "gpt"}
+    has_recent_llm = False
+    has_historic_ml = False
+    
+    for i, role in enumerate(career):
+        desc = _safe_lower(role.get("description", ""))
+        is_recent = i == 0
+        if is_recent and any(k in desc for k in recent_keywords):
+            has_recent_llm = True
+        if not is_recent and any(k in desc for k in pre_llm_keywords):
+            has_historic_ml = True
+            
+    if has_recent_llm and not has_historic_ml:
+        if not any(k in skill_names for k in pre_llm_keywords):
+            mult *= 0.70
+            flags["langchain_wrapper_only"] = True
 
     return max(mult, 0.1), flags
